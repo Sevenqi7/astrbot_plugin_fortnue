@@ -9,6 +9,7 @@ import asyncio
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from .config import ConfigLoader
 from .core import BackgroundManager, FortuneGenerator, ImageModerator
@@ -24,6 +25,8 @@ class FortunePlugin(Star):
         self.config = config  # 保存配置
         self.data_dir = os.path.dirname(os.path.abspath(__file__))
         self.backgrounds_path = os.path.join(self.data_dir, "backgrounds.json")
+        self.temp_dir = os.path.join(self.data_dir, "temp")
+        os.makedirs(self.temp_dir, exist_ok=True)
 
         # 加载配置
         self.backgrounds_data = ConfigLoader.load_backgrounds(self.backgrounds_path)
@@ -35,6 +38,25 @@ class FortunePlugin(Star):
         self.user_last_backgrounds = {}
 
         logger.info(f"[插件初始化] 收到的 config 参数: {config}")
+        
+    def _save_temp_image(self, result_image, quality=90) -> str:
+        """保存临时图片并清理过期图片"""
+        import time
+        try:
+            current_time = time.time()
+            for filename in os.listdir(self.temp_dir):
+                file_path = os.path.join(self.temp_dir, filename)
+                if os.path.isfile(file_path) and current_time - os.path.getmtime(file_path) > 300:
+                    try:
+                        os.remove(file_path)
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning(f"清理临时图片失败: {e}")
+            
+        with tempfile.NamedTemporaryFile(dir=self.temp_dir, suffix=".jpg", delete=False) as f:
+            result_image.save(f, format="JPEG", quality=quality)
+            return f.name
     
     def _get_source_name_from_spec(self, bg_spec, bg_manager) -> str | None:
         """从背景规格中提取图源名称
@@ -93,10 +115,10 @@ class FortunePlugin(Star):
         """获取代理配置"""
         return ConfigLoader.get_proxy(self._get_config())
     
-    def _get_background_manager(self) -> BackgroundManager:
+    def _get_background_manager(self, seed: str = None) -> BackgroundManager:
         """获取背景管理器"""
         fortune_config = ConfigLoader.get_fortune_config(self._get_config())
-        return BackgroundManager(self.backgrounds_data, fortune_config, self._get_proxy())
+        return BackgroundManager(self.backgrounds_data, fortune_config, self._get_proxy(), seed=seed)
     
     def _get_moderator(self) -> ImageModerator:
         """获取图片审查器"""
@@ -153,17 +175,8 @@ class FortunePlugin(Star):
                 
                 result_image = ImageUtils.process_background(background)
                 
-                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-                    result_image.save(f, format="JPEG", quality=95)
-                    temp_path = f.name
-                
-                try:
-                    yield event.image_result(temp_path)
-                finally:
-                    try:
-                        os.remove(temp_path)
-                    except:
-                        pass
+                temp_path = self._save_temp_image(result_image, quality=95)
+                yield event.image_result(temp_path)
                 return
                     
             except Exception as e:
@@ -177,6 +190,9 @@ class FortunePlugin(Star):
         """处理运势图片生成逻辑"""
         user_id = event.get_sender_id()
         user_name = event.get_sender_name()
+        
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        base_seed = f"{user_id}-{today_str}"
 
         moderator = self._get_moderator()
         max_retries = moderator.get_max_retries() if moderator.is_enabled() else 0
@@ -189,7 +205,8 @@ class FortunePlugin(Star):
 
         while retries <= max_retries:
             try:
-                bg_manager = self._get_background_manager()
+                current_seed = f"{base_seed}-{retries}" if retries > 0 else base_seed
+                bg_manager = self._get_background_manager(seed=current_seed)
 
                 # 如果是切换图源模式且已经尝试过当前图源，则选择新图源
                 if failed_action == "switch_source" and current_source and current_source in tried_sources:
@@ -268,17 +285,8 @@ class FortunePlugin(Star):
                         background, avatar, user_name, fortune_data, addition_text
                     )
 
-                with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-                    result_image.save(f, format="JPEG", quality=90)
-                    temp_path = f.name
-
-                try:
-                    yield event.image_result(temp_path)
-                finally:
-                    try:
-                        os.remove(temp_path)
-                    except:
-                        pass
+                temp_path = self._save_temp_image(result_image, quality=90)
+                yield event.image_result(temp_path)
                 return
 
             except Exception as e:
@@ -325,17 +333,8 @@ class FortunePlugin(Star):
             with ThreadPoolExecutor() as executor:
                 result_image = await loop.run_in_executor(executor, ImageUtils.process_background, background)
             
-            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-                result_image.save(f, format="JPEG", quality=95)
-                temp_path = f.name
-            
-            try:
-                yield event.image_result(temp_path)
-            finally:
-                try:
-                    os.remove(temp_path)
-                except:
-                    pass
+            temp_path = self._save_temp_image(result_image, quality=95)
+            yield event.image_result(temp_path)
         except Exception as e:
             logger.error(f"获取上次背景图片失败: {e}")
             yield event.plain_result(f"获取失败: {e}")

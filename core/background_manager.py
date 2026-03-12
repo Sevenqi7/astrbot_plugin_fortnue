@@ -12,10 +12,11 @@ from ..utils.http_utils import HttpUtils
 class BackgroundManager:
     """背景图片管理器"""
     
-    def __init__(self, backgrounds_data: dict, config: dict, proxy: str = None):
+    def __init__(self, backgrounds_data: dict, config: dict, proxy: str = None, seed: str = None):
         self.backgrounds_data = backgrounds_data
         self.config = config
         self.proxy = proxy
+        self.rng = random.Random(seed) if seed else random
     
     def _get_ignored_sources(self) -> list:
         """从配置获取忽略的图源列表"""
@@ -47,9 +48,9 @@ class BackgroundManager:
         total_weight = sum(choice_weights)
         
         if total_weight <= 0:
-            return random.choice(choices)
+            return self.rng.choice(choices)
         
-        r = random.uniform(0, total_weight)
+        r = self.rng.uniform(0, total_weight)
         cumsum = 0
         for choice, weight in zip(choices, choice_weights):
             cumsum += weight
@@ -73,7 +74,7 @@ class BackgroundManager:
                     if 0 <= idx < len(cur):
                         cur = cur[idx]
                         continue
-                cur = random.choice(cur)
+                cur = self.rng.choice(cur)
             
             if isinstance(cur, dict):
                 if p in cur:
@@ -94,7 +95,7 @@ class BackgroundManager:
             if source_name in self.backgrounds_data:
                 chosen = self.backgrounds_data[source_name]
                 if isinstance(chosen, list) and len(chosen) > 0:
-                    return random.choice(chosen)
+                    return self.rng.choice(chosen)
                 if isinstance(chosen, str) and chosen:
                     return chosen
                 if isinstance(chosen, dict):
@@ -102,7 +103,7 @@ class BackgroundManager:
                     if t == "array":
                         items = chosen.get("items") or chosen.get("urls") or []
                         if isinstance(items, list) and len(items) > 0:
-                            return random.choice(items)
+                            return self.rng.choice(items)
                     if t == "api":
                         return chosen
                     if t == "object":
@@ -142,7 +143,7 @@ class BackgroundManager:
         chosen = self.backgrounds_data.get(chosen_key)
         
         if isinstance(chosen, list) and len(chosen) > 0:
-            return random.choice(chosen)
+            return self.rng.choice(chosen)
         if isinstance(chosen, str) and chosen:
             return chosen
         if isinstance(chosen, dict):
@@ -150,7 +151,7 @@ class BackgroundManager:
             if t == "array":
                 items = chosen.get("items") or chosen.get("urls") or []
                 if isinstance(items, list) and len(items) > 0:
-                    return random.choice(items)
+                    return self.rng.choice(items)
             if t == "api":
                 return chosen
             if t == "object":
@@ -204,7 +205,7 @@ class BackgroundManager:
                         if isinstance(val, str):
                             img_url = val
                         elif isinstance(val, list) and len(val) > 0 and isinstance(val[0], str):
-                            img_url = random.choice(val)
+                            img_url = self.rng.choice(val)
                         else:
                             raise Exception(f"Token '{token}' 未能解析到有效的图片URL路径")
                     
@@ -239,7 +240,7 @@ class BackgroundManager:
         if not sources or not isinstance(sources, list):
             raise Exception("object 类型图源必须包含 sources 列表")
         
-        source = random.choice(sources)
+        source = self.rng.choice(sources)
         img_headers = spec.get("img_headers")
         addition_tmpl = spec.get("addition")
         
